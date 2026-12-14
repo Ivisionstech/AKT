@@ -89,7 +89,7 @@
                     <th>Vendor</th>
                     <th>Category</th>
                     <th>Phone</th>
-                    <th>Payable</th>
+                    <th>Balance</th>
                     <th>Status</th>
                     <th></th>
                 </tr>

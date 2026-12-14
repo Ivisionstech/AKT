@@ -94,14 +94,20 @@
     function isOverdue(v) { return payableOf(v) > 0 && v.balance > 0 && v.dueIn !== null && v.dueIn < 0; }
     function isDueSoon(v) { return payableOf(v) > 0 && v.balance > 0 && v.dueIn !== null && v.dueIn >= 0 && v.dueIn <= 7; }
 
-    // Linked party ki list mein chhota note: net kaise bana
+    // Customer bhi ho aur dono taraf hisab ho to list mein net ki disha batata hai.
+    // Agar customer ka hisab zero hai to wo aam vendor ki tarah hi dikhta hai (null).
+    function isNetted(v) { return typeof v.net === 'number' && v.custDue !== 0; }
+
     function linkedNote(v) {
-        if (typeof v.net !== 'number') { return null; }
-        if (v.net > 0) { return { text: 'Net: they owe us ' + money(v.net), red: false }; }
-        if (v.net === 0) { return { text: 'Settled with customer side', red: false }; }
-        if (v.custDue > 0) { return { text: 'After ' + money(v.custDue) + ' they owe as customer', red: isOverdue(v) }; }
-        if (v.custDue < 0) { return { text: 'Includes ' + money(Math.abs(v.custDue)) + ' we owe as customer', red: isOverdue(v) }; }
-        return null;
+        if (!isNetted(v)) { return null; }
+        if (v.net > 0) { return { text: 'They owe us (net)', red: false, green: true }; }
+        if (v.net < 0) { return { text: 'We owe them (net)', red: isOverdue(v), green: false }; }
+        return { text: 'Settled with customer side', red: false, green: false };
+    }
+
+    function netTip(v) {
+        return 'Customer side: ' + money(Math.abs(v.custDue)) + (v.custDue < 0 ? ' Cr' : '') +
+            ' | Vendor bills: ' + money(Math.abs(v.balance - v.advance)) + (v.advance > 0 ? ' Adv' : '');
     }
 
     function whatsappNumber(phone) {
@@ -232,7 +238,7 @@
             '<td><span class="vd-tag">' + esc(v.category) + '</span></td>' +
             '<td>' + esc(v.phone) + '</td>' +
             '<td>' +
-                '<div class="vd-amount' + (late ? ' vd-red' : '') + '">' + money(payableOf(v)) + '</div>' +
+                '<div class="vd-amount' + (lnote && lnote.green ? ' vd-green' : (late ? ' vd-red' : '')) + '"' + (lnote ? ' title="' + esc(netTip(v)) + '"' : '') + '>' + money(lnote ? Math.abs(v.net) : payableOf(v)) + '</div>' +
                 (lnote ? '' : '<div class="vd-bar' + (late ? ' vd-bar-red' : '') + '"><span style="width:' + percent + '%"></span></div>') +
                 '<div class="vd-bar-note' + (note.red ? ' vd-red' : '') + '">' + esc(note.text) + '</div>' +
             '</td>' +
@@ -463,8 +469,9 @@
             '</div>' +
 
             '<div class="vd-balance' + (late ? ' vd-balance-late' : '') + '">' +
-                '<div class="vd-balance-label">' + (typeof v.net === 'number' ? 'Vendor bills payable' : 'Payable balance') + '</div>' +
-                '<div class="vd-balance-amount' + (late ? ' vd-red' : '') + '">' + money(v.balance) + '</div>' +
+                '<div class="vd-balance-label">' + (isNetted(v) ? 'Balance (net)' : 'Payable balance') + '</div>' +
+                '<div class="vd-balance-amount' + (isNetted(v) && v.net > 0 ? ' vd-green' : (late ? ' vd-red' : '')) + '">' + money(isNetted(v) ? Math.abs(v.net) : v.balance) + '</div>' +
+                (isNetted(v) ? '<div class="vd-balance-row"><span>' + (v.net > 0 ? 'They owe us' : (v.net < 0 ? 'We owe them' : 'Settled')) + '</span><span>Vendor bills: ' + money(v.balance) + '</span></div>' : '') +
                 '<div class="vd-bar vd-bar-wide' + (late ? ' vd-bar-red' : '') + '"><span style="width:' + percent + '%"></span></div>' +
                 '<div class="vd-balance-row"><span>' + money(v.paid) + ' paid</span><span>of ' + money(total) + '</span></div>' +
                 '<div class="vd-balance-due' + (late ? ' vd-red' : '') + '">' + esc(dueText(v)) + '</div>' +
@@ -778,7 +785,7 @@
            clearErrs(payIds);
    
            $('pSummary').innerHTML = '<div class="vd-pay-name">' + esc(v.name) + '</div>' +
-               '<div class="vd-pay-bal">Payable balance: <b>' + money(v.balance) + '</b></div>';
+               '<div class="vd-pay-bal">' + (isNetted(v) ? 'Vendor bills payable' : 'Payable balance') + ': <b>' + money(v.balance) + '</b></div>';
            $('pAmount').value = '';
            $('pDate').value = todayStr();
            $('pMethod').value = 'Bank Transfer';
