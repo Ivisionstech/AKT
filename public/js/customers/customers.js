@@ -57,6 +57,24 @@ function balanceOf(c) {
     return b;
 }
 
+// Jo party Customer aur Vendor dono ho, uski list mein NET dikhta hai:
+// customer ka lena minus vendor ka dena (Statement mein bhi yehi hisab hota hai).
+// c.net tab bharta hai jab linked vendor ka hisab aa jaye, warna customer ka apna balance hi dikhta hai.
+function shownBalance(c) { return typeof c.net === 'number' ? c.net : balanceOf(c); }
+
+function attachLinkedNet() {
+    if (!customers.some(function (c) { return c.vendor_id; })) { return Promise.resolve(); }
+
+    return fetchVendors().then(function (list) {
+        customers.forEach(function (c) {
+            var v = c.vendor_id ? vendorOf(c, list) : null;
+            if (!v) { return; }
+            c.vendorDue = round2(v.balance - v.advance);
+            c.net = round2(balanceOf(c) - c.vendorDue);
+        });
+    }).catch(function () { /* Purchases ki ijazat na ho to customer ka apna balance hi dikhta hai */ });
+}
+
 // Total still to receive: unpaid invoices, but never more than the customer's balance
 // (an advance received through General Entry already covers part of it)
 function unpaidTotal(c) {
@@ -65,12 +83,12 @@ function unpaidTotal(c) {
 }
 
 function usedPercent(c) {
-    var b = balanceOf(c);
+    var b = shownBalance(c);
     if (b <= 0 || !c.limit) return 0;
     return Math.round((b / c.limit) * 100);
 }
 
-function isOverLimit(c) { return c.limit > 0 && balanceOf(c) > c.limit; }
+function isOverLimit(c) { return c.limit > 0 && shownBalance(c) > c.limit; }
 
 function findCustomer(id) {
     return customers.find(function (x) { return x.id === id; });
@@ -84,17 +102,24 @@ function avatarOf(c, big) {
 function statusBadge(c) {
     if (!c.active) return '<span class="badge b-grey">Inactive</span>';
     if (isOverLimit(c)) return '<span class="badge b-amber">Over limit</span>';
-    var b = balanceOf(c);
+    var b = shownBalance(c);
     if (b > 0) return '<span class="badge b-red">Receivable</span>';
     if (b < 0) return '<span class="badge b-green">Payable</span>';
     return '<span class="badge b-green">Clear</span>';
 }
 
 function balanceHtml(c) {
-    var b = balanceOf(c);
-    if (b > 0) return '<span class="bal t-red">' + money(b) + '<small>they owe us</small></span>';
-    if (b < 0) return '<span class="bal t-green">' + money(b) + '<small>we owe them</small></span>';
-    return '<span class="bal">' + money(0) + '<small>all clear</small></span>';
+    var b = shownBalance(c);
+    var linked = typeof c.net === 'number' && c.vendorDue !== 0;
+    var net = linked ? ' (net)' : '';
+    var cb = balanceOf(c);
+    var tip = linked
+        ? ' title="Customer side: ' + money(cb) + (cb < 0 ? ' Cr' : '') + ' | Vendor side: ' + money(c.vendorDue) + (c.vendorDue < 0 ? ' Adv' : '') + '"'
+        : '';
+
+    if (b > 0) return '<span class="bal t-red"' + tip + '>' + money(b) + '<small>they owe us' + net + '</small></span>';
+    if (b < 0) return '<span class="bal t-green"' + tip + '>' + money(b) + '<small>we owe them' + net + '</small></span>';
+    return '<span class="bal"' + tip + '>' + money(0) + '<small>all clear' + net + '</small></span>';
 }
 
 function waLink(c) {
@@ -115,7 +140,7 @@ function renderCards() {
     var active = customers.filter(function (c) { return c.active; });
     var recv = 0, pay = 0, over = 0;
     active.forEach(function (c) {
-        var b = balanceOf(c);
+        var b = shownBalance(c);
         if (b > 0) recv += b;
         if (b < 0) pay += Math.abs(b);
         if (isOverLimit(c)) over++;
@@ -134,8 +159,8 @@ function renderStatusCounts() {
 
     statusBox.setCounts({
         all: active.length,
-        receivable: active.filter(function (c) { return balanceOf(c) > 0; }).length,
-        payable: active.filter(function (c) { return balanceOf(c) < 0; }).length,
+        receivable: active.filter(function (c) { return shownBalance(c) > 0; }).length,
+        payable: active.filter(function (c) { return shownBalance(c) < 0; }).length,
         inactive: customers.length - active.length
     });
 }
@@ -144,7 +169,7 @@ function renderStatusCounts() {
 function visibleCustomers() {
     var q = $('search-box').value.trim().toLowerCase();
     return customers.filter(function (c) {
-        var b = balanceOf(c);
+        var b = shownBalance(c);
         if (currentFilter === 'inactive' && c.active) return false;
         if (currentFilter !== 'inactive' && !c.active) return false;
         if (currentFilter === 'receivable' && b <= 0) return false;
@@ -939,8 +964,9 @@ function loadCustomers() {
         .then(function (res) { return res.json(); })
         .then(function (data) {
             customers = data;
-            renderAll();
-        });
+            return attachLinkedNet();
+        })
+        .then(renderAll);
 }
 
 loadCustomers();

@@ -31,8 +31,22 @@
     function loadVendors() {
         api('GET', '/vendors/list').then(function (data) {
             vendors = data;
-            render();
-        });
+            return attachLinkedNet();
+        }).then(render);
+    }
+
+    // Customer bhi ho to net nikalta hai (customer ka lena minus vendor ka dena)
+    function attachLinkedNet() {
+        if (!vendors.some(function (v) { return v.customer_id; })) { return Promise.resolve(); }
+
+        return fetchCustomers().then(function (list) {
+            vendors.forEach(function (v) {
+                var c = v.customer_id ? customerOf(v, list) : null;
+                if (!c) { return; }
+                v.custDue = Math.round(custBalance(c) * 100) / 100;
+                v.net = Math.round((v.custDue - (v.balance - v.advance)) * 100) / 100;
+            });
+        }).catch(function () { /* Sales ki ijazat na ho to vendor ka apna hisab hi dikhta hai */ });
     }
 
     function money(n) {
@@ -72,8 +86,23 @@
         return vendors.filter(function (v) { return v.id === id; })[0];
     }
 
-    function isOverdue(v) { return v.balance > 0 && v.dueIn !== null && v.dueIn < 0; }
-    function isDueSoon(v) { return v.balance > 0 && v.dueIn !== null && v.dueIn >= 0 && v.dueIn <= 7; }
+    // Jo party Customer aur Vendor dono ho, uski list mein NET dikhta hai: jo hum ne dena hai minus jo hum ne lena hai.
+    // v.net tab bharta hai jab customer ka hisab aa jaye (plus = wo hamein dega, minus = hum dein ge).
+    // Asli purchases aur payments ka hisab (v.balance) waise hi rehta hai.
+    function payableOf(v) { return typeof v.net === 'number' ? Math.max(-v.net, 0) : v.balance; }
+
+    function isOverdue(v) { return payableOf(v) > 0 && v.balance > 0 && v.dueIn !== null && v.dueIn < 0; }
+    function isDueSoon(v) { return payableOf(v) > 0 && v.balance > 0 && v.dueIn !== null && v.dueIn >= 0 && v.dueIn <= 7; }
+
+    // Linked party ki list mein chhota note: net kaise bana
+    function linkedNote(v) {
+        if (typeof v.net !== 'number') { return null; }
+        if (v.net > 0) { return { text: 'Net: they owe us ' + money(v.net), red: false }; }
+        if (v.net === 0) { return { text: 'Settled with customer side', red: false }; }
+        if (v.custDue > 0) { return { text: 'After ' + money(v.custDue) + ' they owe as customer', red: isOverdue(v) }; }
+        if (v.custDue < 0) { return { text: 'Includes ' + money(Math.abs(v.custDue)) + ' we owe as customer', red: isOverdue(v) }; }
+        return null;
+    }
 
     function whatsappNumber(phone) {
         var d = String(phone).replace(/\D/g, '');
@@ -121,14 +150,14 @@
             return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
         }).length;
 
-        var withBalance = vendors.filter(function (v) { return v.balance > 0; });
-        var payable = withBalance.reduce(function (s, v) { return s + v.balance; }, 0);
+        var withBalance = vendors.filter(function (v) { return payableOf(v) > 0; });
+        var payable = withBalance.reduce(function (s, v) { return s + payableOf(v); }, 0);
 
         var dueSoon = vendors.filter(isDueSoon);
-        var dueAmount = dueSoon.reduce(function (s, v) { return s + v.balance; }, 0);
+        var dueAmount = dueSoon.reduce(function (s, v) { return s + payableOf(v); }, 0);
 
         var overdue = vendors.filter(isOverdue);
-        var overdueAmount = overdue.reduce(function (s, v) { return s + v.balance; }, 0);
+        var overdueAmount = overdue.reduce(function (s, v) { return s + payableOf(v); }, 0);
 
         $('cardTotal').textContent = total;
         $('cardTotalNote').textContent = newThisMonth + ' new this month';
@@ -155,7 +184,7 @@
 
         var list = vendors.filter(function (v) {
             if (state.filter === 'active' && v.status !== 'active') { return false; }
-            if (state.filter === 'due' && v.balance <= 0) { return false; }
+            if (state.filter === 'due' && payableOf(v) <= 0) { return false; }
             if (state.filter === 'overdue' && !isOverdue(v)) { return false; }
 
             if (q) {
@@ -167,7 +196,7 @@
 
         list.sort(function (a, b) {
             if (a.pinned !== b.pinned) { return a.pinned ? -1 : 1; }
-            if (state.sort === 'balance') { return b.balance - a.balance; }
+            if (state.sort === 'balance') { return payableOf(b) - payableOf(a); }
             if (state.sort === 'new') { return a.createdAgo - b.createdAgo; }
             return a.name.localeCompare(b.name);
         });
@@ -185,7 +214,8 @@
     function rowHtml(v) {
         var total = v.balance + v.paid;
         var percent = total > 0 ? Math.round((v.paid / total) * 100) : 100;
-        var note = noteFor(v);
+        var lnote = linkedNote(v);
+        var note = lnote || noteFor(v);
         var late = isOverdue(v);
         var avatar = 'vd-av-' + (((v.id - 1) % 5) + 1);
         var pin = v.pinned ? '<i class="fa-solid fa-star vd-pin" title="Pinned"></i>' : '';
@@ -202,8 +232,8 @@
             '<td><span class="vd-tag">' + esc(v.category) + '</span></td>' +
             '<td>' + esc(v.phone) + '</td>' +
             '<td>' +
-                '<div class="vd-amount' + (late ? ' vd-red' : '') + '">' + money(v.balance) + '</div>' +
-                '<div class="vd-bar' + (late ? ' vd-bar-red' : '') + '"><span style="width:' + percent + '%"></span></div>' +
+                '<div class="vd-amount' + (late ? ' vd-red' : '') + '">' + money(payableOf(v)) + '</div>' +
+                (lnote ? '' : '<div class="vd-bar' + (late ? ' vd-bar-red' : '') + '"><span style="width:' + percent + '%"></span></div>') +
                 '<div class="vd-bar-note' + (note.red ? ' vd-red' : '') + '">' + esc(note.text) + '</div>' +
             '</td>' +
             '<td>' + badge + '</td>' +
@@ -383,7 +413,7 @@
     function panelHtml(v) {
         var total = v.balance + v.paid;
         var percent = total > 0 ? Math.round((v.paid / total) * 100) : 100;
-        var late = isOverdue(v);
+        var late = v.balance > 0 && v.dueIn !== null && v.dueIn < 0;
         var avatar = 'vd-av-' + (((v.id - 1) % 5) + 1);
         var badge = v.status === 'active'
             ? '<span class="vd-badge vd-badge-active">Active</span>'
@@ -433,7 +463,7 @@
             '</div>' +
 
             '<div class="vd-balance' + (late ? ' vd-balance-late' : '') + '">' +
-                '<div class="vd-balance-label">Payable balance</div>' +
+                '<div class="vd-balance-label">' + (typeof v.net === 'number' ? 'Vendor bills payable' : 'Payable balance') + '</div>' +
                 '<div class="vd-balance-amount' + (late ? ' vd-red' : '') + '">' + money(v.balance) + '</div>' +
                 '<div class="vd-bar vd-bar-wide' + (late ? ' vd-bar-red' : '') + '"><span style="width:' + percent + '%"></span></div>' +
                 '<div class="vd-balance-row"><span>' + money(v.paid) + ' paid</span><span>of ' + money(total) + '</span></div>' +
