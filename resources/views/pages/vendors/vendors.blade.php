@@ -291,7 +291,7 @@
         </div>
         <div class="vd-modal-foot">
             <button type="button" class="vd-btn-ghost" data-close="vdConfirmModal">Cancel</button>
-            <button type="button" class="vd-btn-danger" id="cOk">Yes, delete</button>
+            <button type="button" class="vd-btn-danger" id="cOk">Yes, the msg is deleted</button>
         </div>
     </div>
 </div>
