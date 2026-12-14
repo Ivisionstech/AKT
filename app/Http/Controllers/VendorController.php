@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use App\Support\Phone;
 use App\Models\Vendor;
 use App\Models\Customer;
 use Carbon\Carbon;
@@ -154,14 +155,32 @@ class VendorController extends Controller
         return response()->json($vendors);
     }
 
+    private function normalizePhone(Request $request): void
+    {
+        if ($request->filled('phone')) {
+            $request->merge(['phone' => Phone::clean($request->input('phone'))]);
+        }
+    }
+
+    private function phoneMessages(): array
+    {
+        return [
+            'name.min' => 'Vendor name must be at least 2 letters.',
+            'phone.regex' => 'Enter a valid mobile number like 0300-1234567.',
+            'email.email' => 'Enter a valid email like name@example.com.',
+        ];
+    }
+
     public function store(Request $request)
     {
+        $this->normalizePhone($request);
+
         $data = $request->validate([
-            'name' => 'required|string|max:255',
+            'name' => 'required|string|min:2|max:255',
             'company' => 'nullable|string|max:255',
             'category' => 'required|string|max:100',
-            'phone' => 'required|string|max:50',
-            'email' => 'nullable|email',
+            'phone' => ['required', 'regex:/^03\d{9}$/'],
+            'email' => 'nullable|email:rfc|max:100',
             'city' => 'nullable|string|max:100',
             'address' => 'nullable|string',
             'notes' => 'nullable|string',
@@ -169,7 +188,9 @@ class VendorController extends Controller
             'terms' => 'required|integer|min:0|max:365',
             'balance' => 'nullable|numeric|min:0',
             'also_customer' => 'nullable|boolean',
-        ]);
+        ], $this->phoneMessages());
+
+        $data['phone'] = Phone::pretty($data['phone']);
 
         $data['opening'] = $data['balance'] ?? 0;
         unset($data['balance']);
@@ -211,19 +232,25 @@ class VendorController extends Controller
 
     public function update(Request $request, Vendor $vendor)
     {
+        $this->normalizePhone($request);
+
         $data = $request->validate([
-            'name' => 'sometimes|required|string|max:255',
+            'name' => 'sometimes|required|string|min:2|max:255',
             'company' => 'nullable|string|max:255',
             'category' => 'sometimes|required|string|max:100',
-            'phone' => 'sometimes|required|string|max:50',
-            'email' => 'nullable|email',
+            'phone' => ['sometimes', 'required', 'regex:/^03\d{9}$/'],
+            'email' => 'nullable|email:rfc|max:100',
             'city' => 'nullable|string|max:100',
             'address' => 'nullable|string',
             'notes' => 'nullable|string',
             'status' => 'sometimes|in:active,inactive',
             'terms' => 'sometimes|integer|min:0|max:365',
             'pinned' => 'sometimes|boolean',
-        ]);
+        ], $this->phoneMessages());
+
+        if (isset($data['phone'])) {
+            $data['phone'] = Phone::pretty($data['phone']);
+        }
 
         $vendor->update($data);
 

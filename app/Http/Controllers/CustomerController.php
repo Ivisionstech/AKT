@@ -11,6 +11,7 @@ use App\Services\AccountLedger;
 use App\Services\PartyBalance;
 use App\Models\GeneralVoucherLine;
 use Illuminate\Validation\Rule;
+use App\Support\Phone;
 
 class CustomerController extends Controller
 {
@@ -157,20 +158,58 @@ class CustomerController extends Controller
         return implode(' - ', $parts);
     }
 
+    // Phone aur WhatsApp ki saaf shakal (03XXXXXXXXX) aur sab ke liye ek jaise error messages
+    private function normalizePhones(Request $request): void
+    {
+        foreach (['phone', 'whatsapp'] as $f) {
+            if ($request->filled($f)) {
+                $request->merge([$f => Phone::clean($request->input($f))]);
+            }
+        }
+    }
+
+    private function rules(bool $partial): array
+    {
+        $some = $partial ? 'sometimes|' : '';
+
+        return [
+            'name' => $some . 'required|string|min:2|max:255',
+            'phone' => $partial ? ['sometimes', 'required', 'regex:/^03\d{9}$/'] : ['required', 'regex:/^03\d{9}$/'],
+            'whatsapp' => ['nullable', 'regex:/^03\d{9}$/'],
+            'email' => 'nullable|email:rfc|max:100',
+            'city' => 'nullable|string|max:100',
+            'address' => 'nullable|string|max:255',
+            'limit' => $some . ($partial ? '' : 'required|') . 'numeric|min:0|max:100000000',
+            'opening' => $some . ($partial ? '' : 'required|') . 'numeric|min:-100000000|max:100000000',
+            'notes' => 'nullable|string|max:500',
+        ];
+    }
+
+    private function messages(): array
+    {
+        return [
+            'name.required' => 'Enter the customer name.',
+            'name.min' => 'Customer name must be at least 2 letters.',
+            'phone.required' => 'Enter the phone number.',
+            'phone.regex' => 'Enter a valid mobile number like 0300-1234567.',
+            'whatsapp.regex' => 'WhatsApp number is not valid. Example: 0300-1234567.',
+            'email.email' => 'Enter a valid email like name@example.com.',
+            'limit.min' => 'Credit limit cannot be less than 0.',
+            'limit.numeric' => 'Credit limit must be a number.',
+            'opening.numeric' => 'Opening balance must be a number.',
+        ];
+    }
+
     public function store(Request $request)
     {
-        $data = $request->validate([
-            'name' => 'required|string|max:255',
-            'phone' => 'required|string|max:50',
-            'whatsapp' => 'nullable|string|max:50',
-            'email' => 'nullable|email',
-            'city' => 'nullable|string|max:100',
-            'address' => 'nullable|string',
-            'limit' => 'required|numeric',
-            'opening' => 'required|numeric',
-            'notes' => 'nullable|string',
-            'also_vendor' => 'nullable|boolean',
-        ]);
+        $this->normalizePhones($request);
+
+        $data = $request->validate($this->rules(false) + ['also_vendor' => 'nullable|boolean'], $this->messages());
+
+        $data['phone'] = Phone::pretty($data['phone']);
+        if (!empty($data['whatsapp'])) {
+            $data['whatsapp'] = Phone::pretty($data['whatsapp']);
+        }
 
         // "Customer & Vendor" chuna ho to vendor bhi banta hai (sirf unke liye jinke paas Purchases ki ijazat ho)
         $alsoVendor = !empty($data['also_vendor']) && $request->user()->hasPermission('purchases');
@@ -218,18 +257,16 @@ class CustomerController extends Controller
 
     public function update(Request $request, Customer $customer)
     {
-        $data = $request->validate([
-            'name' => 'sometimes|required|string|max:255',
-            'phone' => 'sometimes|required|string|max:50',
-            'whatsapp' => 'nullable|string|max:50',
-            'email' => 'nullable|email',
-            'city' => 'nullable|string|max:100',
-            'address' => 'nullable|string',
-            'limit' => 'sometimes|numeric',
-            'opening' => 'sometimes|numeric',
-            'notes' => 'nullable|string',
-            'active' => 'sometimes|boolean',
-        ]);
+        $this->normalizePhones($request);
+
+        $data = $request->validate($this->rules(true) + ['active' => 'sometimes|boolean'], $this->messages());
+
+        if (isset($data['phone'])) {
+            $data['phone'] = Phone::pretty($data['phone']);
+        }
+        if (!empty($data['whatsapp'])) {
+            $data['whatsapp'] = Phone::pretty($data['whatsapp']);
+        }
 
         $customer->update($data);
 

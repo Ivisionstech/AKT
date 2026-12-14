@@ -474,20 +474,53 @@ function openModal(id) {
 }
 function closeModal() { $('modal').classList.remove('show'); }
 
-function saveCustomer() {
+// Spaces, dash aur +92 hata kar 03XXXXXXXXX banata hai
+function normalizePhone(p) {
+    var d = String(p).replace(/\D/g, '');
+    if (d.indexOf('92') === 0 && d.length === 12) { d = '0' + d.slice(2); }
+    return d;
+}
+
+// Pehli galti ka message wapas karta hai, sab theek ho to khaali text
+function checkCustomerForm() {
     var name = $('f-name').value.trim();
     var phone = $('f-phone').value.trim();
-    if (!name || !phone) {
-        $('form-error').textContent = 'Name and phone number is compulsory.';
+    var whatsapp = $('f-whatsapp').value.trim();
+    var email = $('f-email').value.trim();
+    var limit = $('f-limit').value.trim();
+    var opening = $('f-opening').value.trim();
+
+    if (!name || !phone) { return 'Name and phone number is compulsory.'; }
+    if (name.length < 2) { return 'Customer name must be at least 2 letters.'; }
+    if (!/^03\d{9}$/.test(normalizePhone(phone))) { return 'Enter a valid mobile number like 0300-1234567.'; }
+    if (whatsapp && !/^03\d{9}$/.test(normalizePhone(whatsapp))) { return 'WhatsApp number is not valid. Example: 0300-1234567.'; }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { return 'Enter a valid email like name@example.com.'; }
+    if (limit !== '' && (isNaN(Number(limit)) || Number(limit) < 0)) { return 'Credit limit must be 0 or more.'; }
+    if (opening !== '' && (isNaN(Number(opening)) || Math.abs(Number(opening)) > 100000000)) { return 'Enter a valid opening balance.'; }
+
+    return '';
+}
+
+function saveCustomer() {
+    var problem = checkCustomerForm();
+    if (problem) {
+        $('form-error').textContent = problem;
         return;
     }
+
+    var name = $('f-name').value.trim();
+    var phone = normalizePhone($('f-phone').value);
+    phone = phone.slice(0, 4) + '-' + phone.slice(4);
+    var wa = $('f-whatsapp').value.trim();
+    wa = wa ? normalizePhone(wa) : '';
+    if (wa) { wa = wa.slice(0, 4) + '-' + wa.slice(4); }
 
     var amount = Math.abs(parseFloat($('f-opening').value) || 0);
     var opening = typePicker.get() === 'payable' ? -amount : amount;
 
     var data = {
         name: name, phone: phone,
-        whatsapp: $('f-whatsapp').value.trim(),
+        whatsapp: wa,
         email: $('f-email').value.trim(),
         city: $('f-city').value.trim(),
         address: $('f-address').value.trim(),
@@ -503,8 +536,8 @@ function saveCustomer() {
                 closeModal();
                 loadCustomers();
             })
-            .catch(function () {
-                $('form-error').textContent = 'Could not update. Please check the details.';
+            .catch(function (err) {
+                $('form-error').textContent = (err && err.message) || 'Could not update. Please check the details.';
             });
     } else {
         data.also_vendor = partyPicker.get() === 'both';
@@ -516,8 +549,8 @@ function saveCustomer() {
                 closeModal();
                 loadCustomers();
             })
-            .catch(function () {
-                $('form-error').textContent = 'Could not save. Please check the details.';
+            .catch(function (err) {
+                $('form-error').textContent = (err && err.message) || 'Could not save. Please check the details.';
             });
     }
 }
